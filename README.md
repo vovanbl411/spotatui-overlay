@@ -82,8 +82,10 @@ media-sound/spotatui::spotatui-overlay cover mpris
 Для воспроизведения Spotify нужна подписка Spotify Premium.
 `media-libs/alsa-lib` требуется при сборке и работе пакета на glibc.
 ALSA обслуживает воспроизведение Spotify, в том числе при включённом
-`visualizer`. USE-флаг `visualizer` добавляет PipeWire для визуализатора,
-`mpris` добавляет `sys-apps/dbus`, а `youtube` добавляет `net-misc/yt-dlp`.
+`visualizer`. С версии 0.49.0 при включённом `visualizer` Portage добавляет
+PipeWire для работы визуализатора и `llvm-core/clang` для сборки его
+привязок к PipeWire. Флаг `mpris` добавляет `sys-apps/dbus`, а `youtube`
+добавляет `net-misc/yt-dlp`.
 `ffmpeg` может пригодиться для обработки аудио и остаётся необязательным.
 
 Вариант сборки в оверлее отключает стандартный набор Cargo features и явно
