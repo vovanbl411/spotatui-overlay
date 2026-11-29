@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -25,6 +24,13 @@ CANDIDATE = preparation.PACKAGE_DIR / f"spotatui-{VERSION}.ebuild"
 MANIFEST = preparation.PACKAGE_DIR / "Manifest"
 
 
+def manifest_text(entries: dict) -> str:
+    return "".join(
+        f"DIST {name} {item['size']} BLAKE2B {item['BLAKE2B']} SHA512 {item['SHA512']}\n"
+        for name, item in sorted(entries.items())
+    )
+
+
 class PublishReleaseTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -43,8 +49,7 @@ class PublishReleaseTests(unittest.TestCase):
         self.git("config", "user.email", "fixture@example.invalid")
         self.git("config", "core.filemode", "true")
         self.git("remote", "add", "origin", str(self.remote))
-        actual_package = Path(__file__).resolve().parents[1] / preparation.PACKAGE_DIR
-        shutil.copytree(actual_package, self.root / preparation.PACKAGE_DIR)
+        self.write_package_fixture(temporary)
         (self.root / "README.md").write_text("Fixture documentation.\n")
         self.git("add", ".")
         self.git("commit", "-qm", "Base")
@@ -88,6 +93,37 @@ class PublishReleaseTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
 
+    def write_package_fixture(self, temporary: Path) -> None:
+        package = self.root / preparation.PACKAGE_DIR
+        package.mkdir(parents=True)
+        for version, crates in (
+            ("0.47.0-r1", ("old-only@1.0.0", "shared@1.0.0")),
+            ("0.48.0", ("shared@1.0.0",)),
+        ):
+            crate_lines = "".join(f"\t{crate}\n" for crate in crates)
+            (package / f"spotatui-{version}.ebuild").write_text(
+                f'EAPI=8\n\nCRATES="\n{crate_lines}"\n\ninherit cargo\n\n'
+                'DESCRIPTION="Publisher test fixture"\n'
+                'HOMEPAGE="https://github.com/LargeModGames/spotatui"\n'
+                f'{preparation.SOURCE_DECLARATION}\n'
+                'LICENSE="MIT"\nSLOT="0"\nKEYWORDS="~amd64"\n',
+                encoding="utf-8",
+            )
+
+        distdir = temporary / "distfiles"
+        distdir.mkdir()
+        distfiles = {
+            name
+            for version in preparation.packaged_versions(self.root)
+            for name in preparation.version_distfiles(version)
+        }
+        entries = {}
+        for name in sorted(distfiles):
+            path = distdir / name
+            path.write_bytes(f"Fixture distfile: {name}\n".encode("ascii"))
+            entries[name] = preparation.distfile_integrity(path)
+        (self.root / MANIFEST).write_text(manifest_text(entries), encoding="utf-8")
+
     def make_handoff(self, temporary: Path) -> Path:
         release = {
             "tag": TAG, "version": VERSION,
@@ -105,10 +141,7 @@ class PublishReleaseTests(unittest.TestCase):
         candidate = temporary / "candidate"
         (candidate / preparation.PACKAGE_DIR).mkdir(parents=True)
         (candidate / CANDIDATE).write_bytes(current.path.read_bytes())
-        (candidate / MANIFEST).write_text("".join(
-            f"DIST {name} {item['size']} BLAKE2B {item['BLAKE2B']} SHA512 {item['SHA512']}\n"
-            for name, item in sorted(retained.items())
-        ))
+        (candidate / MANIFEST).write_text(manifest_text(retained), encoding="utf-8")
         report = {
             **plan,
             "tag": TAG,
@@ -466,6 +499,13 @@ class PublishReleaseTests(unittest.TestCase):
         self.assertEqual(set(self.git("diff", "--name-status", "--no-renames", self.base, commit).splitlines()), {
             f"M\t{MANIFEST}", f"A\t{CANDIDATE}", "D\tmedia-sound/spotatui/spotatui-0.47.0-r1.ebuild",
         })
+        base_entries = preparation.manifest_distfiles(self.git("show", f"{self.base}:{MANIFEST}"))
+        published_entries = preparation.manifest_distfiles((self.root / MANIFEST).read_text())
+        self.assertEqual(set(published_entries), {
+            "shared-1.0.0.crate", "spotatui-0.48.0.tar.gz", "spotatui-0.48.1.tar.gz",
+        })
+        for name in ("shared-1.0.0.crate", "spotatui-0.48.0.tar.gz"):
+            self.assertEqual(published_entries[name], base_entries[name])
         push, = self.push_calls()
         self.assertEqual(push[-3:], (f"--force-with-lease={REF}:", "origin", f"{commit}:{REF}"))
         push_index = self.calls.index(push)

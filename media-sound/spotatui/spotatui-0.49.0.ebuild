@@ -1,8 +1,9 @@
 EAPI=8
 
-RUST_MIN_VER="1.91.0"
+RUST_MIN_VER="1.95.0"
 
-CRATES="	addr2line@0.25.1
+CRATES="
+	addr2line@0.27.1
 	adler2@2.0.1
 	aes@0.8.4
 	aho-corasick@1.1.4
@@ -46,7 +47,7 @@ CRATES="	addr2line@0.25.1
 	avif-serialize@0.8.8
 	aws-lc-rs@1.18.2
 	aws-lc-sys@0.46.0
-	backtrace@0.3.76
+	backtrace@0.3.77
 	base64-simd@0.8.0
 	base64@0.22.1
 	base64@0.23.1
@@ -70,7 +71,7 @@ CRATES="	addr2line@0.25.1
 	bytemuck_derive@1.10.2
 	byteorder-lite@0.1.0
 	byteorder@1.5.0
-	bytes@1.12.1
+	bytes@1.12.2
 	castaway@0.2.4
 	cbc@0.1.2
 	cc@1.2.54
@@ -83,9 +84,9 @@ CRATES="	addr2line@0.25.1
 	chrono@0.4.45
 	cipher@0.4.4
 	clang-sys@1.8.1
-	clap@4.6.7
+	clap@4.6.9
 	clap_builder@4.6.7
-	clap_complete@4.6.11
+	clap_complete@4.6.12
 	clap_lex@1.0.0
 	clipboard-win@5.4.1
 	cmake@0.1.58
@@ -137,7 +138,6 @@ CRATES="	addr2line@0.25.1
 	data-encoding@2.11.1
 	der@0.7.10
 	deranged@0.5.5
-	derive_arbitrary@1.4.2
 	derive_builder@0.20.2
 	derive_builder_core@0.20.2
 	derive_builder_macro@0.20.2
@@ -156,7 +156,7 @@ CRATES="	addr2line@0.25.1
 	dunce@1.0.5
 	ed25519-dalek@2.2.0
 	ed25519@2.2.3
-	educe@0.7.6
+	educe@0.8.1
 	either@1.15.0
 	encode_unicode@1.0.0
 	encoding_rs@0.8.35
@@ -213,7 +213,7 @@ CRATES="	addr2line@0.25.1
 	getrandom@0.3.4
 	getrandom@0.4.2
 	gif@0.14.1
-	gimli@0.32.3
+	gimli@0.34.0
 	gio-sys@0.21.5
 	glib-macros@0.21.5
 	glib-sys@0.21.5
@@ -229,7 +229,7 @@ CRATES="	addr2line@0.25.1
 	gstreamer-base@0.24.4
 	gstreamer-sys@0.24.4
 	gstreamer@0.24.4
-	h2@0.4.13
+	h2@0.4.20
 	half@2.7.1
 	hashbrown@0.15.5
 	hashbrown@0.16.1
@@ -299,7 +299,7 @@ CRATES="	addr2line@0.25.1
 	lazy_static@1.5.0
 	leb128fmt@0.1.0
 	lebe@0.5.3
-	libc@0.2.190
+	libc@0.2.191
 	libfuzzer-sys@0.4.12
 	libloading@0.7.4
 	libloading@0.8.9
@@ -317,9 +317,10 @@ CRATES="	addr2line@0.25.1
 	litemap@0.8.1
 	litrs@1.0.0
 	lock_api@0.4.14
-	lofty@0.25.4
+	lock_api@0.5.0
+	lofty@0.25.5
 	lofty_attr@0.13.0
-	log@0.4.34
+	log@0.4.35
 	loop9@0.1.5
 	lru-slab@0.1.2
 	lru@0.18.0
@@ -330,7 +331,7 @@ CRATES="	addr2line@0.25.1
 	maybe-async@0.2.10
 	maybe-rayon@0.1.1
 	md-5@0.11.0
-	mdns-sd@0.21.5
+	mdns-sd@0.22.0
 	mediatype@0.23.0
 	memchr@2.7.6
 	memoffset@0.9.1
@@ -349,6 +350,7 @@ CRATES="	addr2line@0.25.1
 	ndk-sys@0.6.0+11769913
 	ndk@0.9.0
 	new_debug_unreachable@1.0.6
+	nix@0.31.3
 	nom@7.1.3
 	nom@8.0.0
 	nonzero_ext@0.3.0
@@ -381,16 +383,16 @@ CRATES="	addr2line@0.25.1
 	objc2-io-surface@0.3.2
 	objc2-media-player@0.3.2
 	objc2@0.6.5
-	object@0.37.3
-	ogg_pager@0.7.2
+	object@0.40.0
+	ogg_pager@0.8.0
 	once_cell@1.21.3
 	once_cell_polyfill@1.70.2
-	open@5.4.4
+	open@5.4.5
 	openssl-macros@0.1.1
 	openssl-probe@0.2.1
 	openssl-src@300.5.4+3.5.4
-	openssl-sys@0.9.117
-	openssl@0.10.81
+	openssl-sys@0.9.118
+	openssl@0.10.82
 	option-ext@0.2.0
 	option-operations@0.6.1
 	ordered-float@2.10.1
@@ -402,6 +404,8 @@ CRATES="	addr2line@0.25.1
 	palette_derive@0.7.6
 	parking@2.2.1
 	parking_lot@0.12.5
+	parking_lot@0.13.0
+	parking_lot_core@0.10.0
 	parking_lot_core@0.9.12
 	paste@1.0.15
 	pastey@0.1.1
@@ -455,7 +459,7 @@ CRATES="	addr2line@0.25.1
 	r-efi@5.3.0
 	r-efi@6.0.0
 	radium@0.7.0
-	rand@0.10.3
+	rand@0.10.4
 	rand@0.8.7
 	rand@0.9.5
 	rand_chacha@0.3.1
@@ -477,16 +481,16 @@ CRATES="	addr2line@0.25.1
 	ravif@0.13.0
 	rayon-core@1.13.0
 	rayon@1.11.0
-	realfft@3.5.0
+	realfft@3.5.1
 	redox_syscall@0.5.18
 	redox_syscall@0.7.0
+	redox_syscall@0.9.5
 	redox_users@0.5.2
 	ref-cast-impl@1.0.25
 	ref-cast@1.0.25
-	regex-automata@0.4.18
-	regex-lite@0.1.9
-	regex-syntax@0.8.11
-	regex@1.13.1
+	regex-automata@0.4.19
+	regex-syntax@0.8.12
+	regex@1.13.2
 	reqwest@0.12.28
 	reqwest@0.13.5
 	rgb@0.8.52
@@ -509,7 +513,7 @@ CRATES="	addr2line@0.25.1
 	rustls-pki-types@1.14.0
 	rustls-platform-verifier-android@0.1.1
 	rustls-platform-verifier@0.6.2
-	rustls-webpki@0.103.15
+	rustls-webpki@0.103.16
 	rustls@0.23.46
 	rustversion@1.0.22
 	ryu@1.0.22
@@ -523,7 +527,7 @@ CRATES="	addr2line@0.25.1
 	security-framework@3.5.1
 	self-replace@1.5.0
 	self_cell@1.2.2
-	self_update@0.44.0
+	self_update@1.3.3
 	semver@1.0.27
 	serde-value@0.7.0
 	serde@1.0.229
@@ -550,24 +554,24 @@ CRATES="	addr2line@0.25.1
 	simd_helpers@0.1.0
 	siphasher@1.0.1
 	slab@0.4.11
-	smallvec@1.15.1
-	smtc-tokio@0.1.0
+	smallvec@1.16.4
+	smtc-tokio@0.1.1
 	socket-pktinfo@0.4.1
 	socket2@0.6.3
 	socks@0.3.4
 	spin@0.9.8
 	spinning_top@0.3.0
 	spki@0.7.3
-	spotatui-librespot-audio@0.8.6
-	spotatui-librespot-connect@0.8.6
-	spotatui-librespot-core@0.8.6
-	spotatui-librespot-metadata@0.8.6
-	spotatui-librespot-oauth@0.8.6
-	spotatui-librespot-playback@0.8.6
-	spotatui-librespot-protocol@0.8.6
+	spotatui-librespot-audio@0.8.7
+	spotatui-librespot-connect@0.8.7
+	spotatui-librespot-core@0.8.7
+	spotatui-librespot-metadata@0.8.7
+	spotatui-librespot-oauth@0.8.7
+	spotatui-librespot-playback@0.8.7
+	spotatui-librespot-protocol@0.8.7
 	stable_deref_trait@1.2.1
 	static_assertions@1.1.0
-	stream-download@0.24.4
+	stream-download@0.24.6
 	strength_reduce@0.2.4
 	strsim@0.11.1
 	strum@0.27.2
@@ -576,29 +580,17 @@ CRATES="	addr2line@0.25.1
 	strum_macros@0.28.0
 	subtle@2.6.1
 	symphonia-bundle-flac@0.5.5
-	symphonia-bundle-flac@0.6.1
 	symphonia-bundle-mp3@0.5.5
-	symphonia-bundle-mp3@0.6.1
 	symphonia-codec-aac@0.5.5
 	symphonia-codec-pcm@0.5.5
-	symphonia-codec-pcm@0.6.1
 	symphonia-codec-vorbis@0.5.5
-	symphonia-codec-vorbis@0.6.1
-	symphonia-common@0.6.1
 	symphonia-core@0.5.5
-	symphonia-core@0.6.1
 	symphonia-format-isomp4@0.5.5
-	symphonia-format-isomp4@0.6.1
-	symphonia-format-mkv@0.6.1
 	symphonia-format-ogg@0.5.5
-	symphonia-format-ogg@0.6.1
 	symphonia-format-riff@0.5.5
-	symphonia-format-riff@0.6.1
 	symphonia-metadata@0.5.5
-	symphonia-metadata@0.6.1
 	symphonia-utils-xiph@0.5.5
 	symphonia@0.5.5
-	symphonia@0.6.1
 	syn@2.0.114
 	syn@3.0.8
 	sync_wrapper@1.0.2
@@ -629,8 +621,8 @@ CRATES="	addr2line@0.25.1
 	tokio-stream@0.1.18
 	tokio-tungstenite@0.28.0
 	tokio-tungstenite@0.30.0
-	tokio-util@0.7.18
-	tokio@1.53.3
+	tokio-util@0.7.20
+	tokio@1.54.1
 	toml@0.9.11+spec-1.1.0
 	toml_datetime@0.7.5+spec-1.1.0
 	toml_edit@0.23.10+spec-1.0.0
@@ -652,6 +644,7 @@ CRATES="	addr2line@0.25.1
 	tui-bar-graph@0.3.6
 	tungstenite@0.28.0
 	tungstenite@0.30.0
+	typed-path@0.13.0
 	typeid@1.0.3
 	typenum@1.20.1
 	uds_windows@1.1.0
@@ -659,7 +652,7 @@ CRATES="	addr2line@0.25.1
 	unicode-ident@1.0.22
 	unicode-segmentation@1.13.3
 	unicode-truncate@2.0.1
-	unicode-width@0.2.2
+	unicode-width@0.2.3
 	unicode-xid@0.2.6
 	unit-prefix@0.5.2
 	unsafe-libyaml@0.2.11
@@ -706,9 +699,9 @@ CRATES="	addr2line@0.25.1
 	web-sys@0.3.85
 	web-time@1.1.0
 	webbrowser@1.0.6
-	webpki-root-certs@1.0.6
+	webpki-root-certs@1.0.11
 	webpki-roots@0.26.11
-	webpki-roots@1.0.5
+	webpki-roots@1.0.11
 	weezl@0.1.12
 	which@4.4.2
 	which@8.0.3
@@ -806,8 +799,8 @@ CRATES="	addr2line@0.25.1
 	zerotrie@0.2.3
 	zerovec-derive@0.11.2
 	zerovec@0.11.5
-	zip@6.0.0
-	zipsign-api@0.1.5
+	zip@9.1.3
+	zipsign-api@0.2.2
 	zlib-rs@0.6.5
 	zmij@1.0.16
 	zopfli@0.8.3
@@ -816,7 +809,8 @@ CRATES="	addr2line@0.25.1
 	zune-jpeg@0.5.12
 	zvariant@5.10.1
 	zvariant_derive@5.10.1
-	zvariant_utils@3.3.1"
+	zvariant_utils@3.3.1
+"
 
 inherit cargo
 
@@ -842,7 +836,10 @@ RDEPEND="
 	mpris? ( sys-apps/dbus )
 	youtube? ( net-misc/yt-dlp )
 "
-BDEPEND="virtual/pkgconfig"
+BDEPEND="
+	virtual/pkgconfig
+	visualizer? ( llvm-core/clang )
+"
 
 src_configure() {
 	local -a myfeatures=( tui streaming )
