@@ -18,8 +18,10 @@ handoff. [`publish_release.py`](../scripts/publish_release.py#L325)
 применяет проверенный кандидат, контролирует Git diff и записывает ветку
 и Draft PR. [Тесты подготовки](../scripts/test_release_automation.py)
 используют фикстуры релизов, архивов и Cargo.
-[Тесты публикации](../scripts/test_publish_release.py) используют
-временные Git-репозитории и ответы API под контролем теста.
+[Тесты публикации](../scripts/test_publish_release.py#L96) создают во временных
+Git-репозиториях синтетические ebuild и записи Manifest с фиксированными
+размерами и хешами. Версии в этих сценариях заданы в фикстуре и не зависят
+от версий пакета в оверлее. Тесты подставляют ответы GitHub API.
 
 ## Discover — выбор релиза
 
@@ -86,9 +88,11 @@ Git tree из tar и не проверяет подписи тегов.
 и Cargo features. Feature может включить опциональный crate, соседнюю
 feature или feature зависимости. Gentoo USE — выбор пользователя на
 уровне пакета. Ebuild переводит USE в Cargo features и при необходимости
-добавляет системные зависимости. Для `visualizer` это `audio-viz`
-и PipeWire. Во фрагменте `src_configure()` показаны два из восьми
-преобразований USE в Cargo features.
+добавляет системные зависимости. Флаг `visualizer` включает `audio-viz`.
+PipeWire нужен при сборке и работе визуализатора, а `llvm-core/clang`
+в `BDEPEND` предоставляет libclang для генерации привязок при сборке.
+Во фрагменте `src_configure()` показаны два из восьми преобразований USE
+в Cargo features.
 
 ```bash
 local -a myfeatures=( tui streaming )
@@ -140,9 +144,14 @@ Git-зависимости блокируются. При чтении `Cargo.lo
 `0.49.0` выяснилось, что из Cargo feature `local-files` исчезло прямое
 `dep:symphonia`. Имя feature осталось прежним, но изменился её состав.
 Скрипт остановился на `Upstream Cargo features changed` с указанием
-`local-files`. Сопровождающему нужно изучить upstream diff, пересмотреть
-упаковку и отдельно проверить локальное воспроизведение. Сам факт
-появления релиза в Discover этого решения не заменяет.
+`local-files`. Ручное ревью подтвердило, что `local-files` по-прежнему
+включает Rodio через `audio-decode-queue` и `audio-decode`. Rodio
+декодирует поддерживаемые локальные форматы через Symphonia, поэтому
+привязку USE `local-files` к одноимённой Cargo feature сохранили.
+Версию 0.49.0 приняли вручную, оставив 0.48.0 для отката.
+Проверка Cargo-контракта в Prepare осталась прежней, а локальное
+воспроизведение относится к отдельной проверке при приёмке.
+[PR #10](https://github.com/vovanbl411/spotatui-overlay/pull/10) · [Проверки при приёмке](CI_AND_SECURITY.md#приёмка-владельцем)
 
 ### Генерация и проверка CRATES
 
