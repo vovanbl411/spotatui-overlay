@@ -44,6 +44,44 @@ class ReleaseAutomationTests(unittest.TestCase):
         )
         return path
 
+    def release(self, version: str) -> dict[str, str]:
+        return {
+            "tag": f"v{version}",
+            "version": version,
+            "url": f"https://github.com/{automation.UPSTREAM}/releases/tag/v{version}",
+        }
+
+    def cargo_source(
+        self,
+        path: Path,
+        version: str,
+        *,
+        features: str | None = None,
+        native: bool = False,
+        package_fields: str = "",
+        license_file_content: str | None = None,
+    ) -> Path:
+        path.mkdir(parents=True)
+        path.joinpath("Cargo.toml").write_text(
+            f'[package]\nname="spotatui"\nversion="{version}"\nrust-version="1.91"\n'
+            + package_fields
+            + f'[features]\ntui=[]\nstreaming=[]\ncover-art=[]\ninternet-radio=[]\n'
+            f'local-files=[]\nmpris=[]\nqobuz=[]\nsubsonic=[]\naudio-viz=[]\nyoutube=[]\n'
+            + ('[dependencies]\nalsa-sys="0.3"\n' if native else "")
+            + (features or ""),
+            encoding="utf-8",
+        )
+        path.joinpath("Cargo.lock").write_text(
+            'version = 3\n\n[[package]]\nname = "spotatui"\nversion = "'
+            + version
+            + '"\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\n'
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\n',
+            encoding="utf-8",
+        )
+        if license_file_content is not None:
+            path.joinpath("LICENSE.txt").write_text(license_file_content, encoding="utf-8")
+        return path
+
     def test_release_tag_parser_rejects_prerelease_and_non_semver(self) -> None:
         release = {
             "tag_name": "v1.2.3-rc.1",
