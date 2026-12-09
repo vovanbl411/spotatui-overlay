@@ -1,3 +1,4 @@
-.history
-/metadata/md5-cache/
 __pycache__/
+*.py[cod]
+.history/
+/metadata/md5-cache/

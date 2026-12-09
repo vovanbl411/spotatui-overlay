@@ -1,35 +1,8 @@
-# Сопровождение Spotatui Overlay
+# Repository instructions
 
-- Оверлей содержит `media-sound/spotatui` и готовит обновления по профилю
-  Release. Принятое состояние находится в `main`. Применяйте
-  [Gentoo Overlay Standard v0.2](https://github.com/vovanbl411/gentoo-overlay-standard/blob/15601aaac42493e30b80ce52b61a4a90f0446721/STANDARD.md).
-  Принятие стандарта в центральном репозитории и принятие этого оверлея
-  по S2 требуют отдельных решений владельца.
-- Версии определяйте по ebuild. Храните текущую версию и предыдущую для
-  отката. При ротации сохраняйте точное имя fallback вместе с `-rN`, если
-  он есть. Пакет рассчитан на amd64 glibc, использует ALSA для Spotify,
-  отключает Cargo default features и включает дополнительные возможности
-  через USE. [Пользовательские команды и USE](README.md)
-- Обычная ротация меняет ebuild и Manifest. Изменения USE, зависимостей,
-  бэкенда, Rust minimum, лицензий и других условий упаковки требуют
-  отдельного ревью. При остановке на Cargo-контракте разберите
-  upstream diff и согласуйте упаковку.
-- Сохраняйте связь тега с SHA и скачанным архивом, сверку базового архива
-  с принятым Manifest, проверку crate по `Cargo.lock` и доверенный handoff.
-  Prepare читает репозиторий. Publish создаёт только отсутствующий ref
-  и Draft PR. При неполной или неопределённой публикации решение принимает
-  владелец. [Путь кандидата](docs/AUTOMATION.md)
-- Из корня репозитория выполните команды ниже. Тесты работают без сети,
-  а сверка Manifest проверяет состав архивов crate локально. Repository CI
-  запускается для PR в `main` и для push в `main`.
-
-  ```sh
-  PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_*.py' -v
-  python3 scripts/release_automation.py check-manifest --root .
-  ```
-
-- Держите изменения в согласованном объёме. Перед принятием владелец
-  сверяет точный head, базу, diff, результаты CI и применимые проверки
-  пакета, затем сливает PR вручную. Изменения GitHub settings и решение
-  по S2 требуют отдельного согласования.
-  [Приёмка и восстановление](docs/CI_AND_SECURITY.md)
+- This repository is authoritative for Spotatui packaging. Follow [Gentoo Overlay Standard v0.5](https://github.com/vovanbl411/gentoo-overlay-standard/blob/5a471980b05a351bf57b7b60e6ebf0b2a8aa46c8/STANDARD.md). README and docs describe maintenance; CHECKPOINT.md records validation.
+- Retain the current and previous stable ebuild, including exact fallback revision and its Manifest records. Existing individual crates remain valid; new stable releases use overlay-owned registry archives. Do not remove historical published assets.
+- Preserve amd64 glibc, ALSA playback, disabled default Cargo features, USE mapping, dependencies and licensing. A changed upstream feature graph, native dependency, Rust minimum, license or Git dependency requires owner review, not automatic adaptation.
+- Discover and Prepare are read-only; Publish accepts only the verified candidate from main. Do not overwrite assets or bypass conflicts. Owner merges manually after reviewing the exact head, diff and required CI.
+- Run `python3 scripts/overlay_policy.py`, `python3 -m unittest discover -s tests -v`, shell syntax checks and applicable Gentoo metadata checks. Full build and runtime playback are separate acceptance gates. Do not commit generated md5-cache or unrelated changes.
+- Do not change ebuilds, infrastructure or repository settings outside the requested scope.

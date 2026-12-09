@@ -1,427 +1,265 @@
 #!/usr/bin/env python3
-"""Publish an independently verified spotatui candidate as a Draft PR."""
-
+"""Publish the verified rotation using Git and GitHub CLI."""
 from __future__ import annotations
 
 import argparse
-import http.client
-import json
+import base64
 import os
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
-from urllib.parse import urlencode
 
-if __package__:
-    from . import release_automation as preparation
-else:
-    import release_automation as preparation
-
+from overlay_policy import OverlayPolicyError, validate_overlay
+from prepare_release import resolve_tag
+from release_handoff import SHA, DIGEST, MANIFEST, accepted, candidate_tree, git, read_artifact, require, verify_checkout
+from watch_release import gh_api
+import crates_distribution as distribution
+import crates_github as crates
+import tempfile
 
 REPOSITORY = "vovanbl411/spotatui-overlay"
-# actions/checkout sets origin to the HTTPS URL without a .git suffix.
-REMOTE_URL = f"https://github.com/{REPOSITORY}"
+REMOTE_URL = f"https://github.com/{REPOSITORY}.git"
 MAIN_REF = "refs/heads/main"
-WORKFLOW_REF = f"{REPOSITORY}/.github/workflows/prepare-release.yml@{MAIN_REF}"
-PULLS = f"/repos/{REPOSITORY}/pulls"
+WORKFLOW_REFS = {f"{REPOSITORY}/.github/workflows/{name}@{MAIN_REF}"
+                 for name in ("release-watcher.yml", "release-update.yml")}
 
 
-def git(root: Path, *args: str, check: bool = True, env: dict | None = None) -> subprocess.CompletedProcess:
-    try:
-        result = subprocess.run(
-            ["git", "-c", "core.hooksPath=/dev/null", "-c", "credential.helper=",
-             "-c", "http.extraHeader=", "-c", "http.followRedirects=false", *args], cwd=root,
-            capture_output=True, env=env, timeout=45,
-        )
-    except subprocess.TimeoutExpired as error:
-        raise preparation.AutomationError(f"git {args[0]} timed out.") from error
-    if check and result.returncode:
-        detail = result.stderr.decode(errors="replace").strip()
-        raise preparation.AutomationError(f"git {args[0]} failed (exit {result.returncode}): {detail}")
-    return result
+def verify_origin(root: Path, remote_url: str, git_env: dict[str, str] | None) -> None:
+    allowed = {remote_url}
+    if remote_url == REMOTE_URL:
+        allowed.add(REMOTE_URL.removesuffix(".git"))
+    configured = git(
+        root, "config", "--get-regexp", r"^remote\.origin\.(url|pushurl)$", env=git_env
+    ).decode("utf-8").splitlines()
+    fetch = [line.removeprefix("remote.origin.url ") for line in configured
+             if line.startswith("remote.origin.url ")]
+    push = [line.removeprefix("remote.origin.pushurl ") for line in configured
+            if line.startswith("remote.origin.pushurl ")]
+    if len(fetch) != 1 or fetch[0] not in allowed or len(push) > 1 or any(url not in allowed for url in push):
+        raise OverlayPolicyError("Origin is not the intended release publication remote.")
+    for args in (("get-url", "--all", "origin"), ("get-url", "--push", "--all", "origin")):
+        urls = git(root, "remote", *args, env=git_env).decode("utf-8").splitlines()
+        if len(urls) != 1 or urls[0] not in allowed:
+            raise OverlayPolicyError("Origin is not the intended release publication remote.")
 
 
-def worktree_status(root: Path) -> set[bytes]:
-    raw = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all",
-              "--no-renames", "--ignore-submodules=none").stdout
-    return set(raw.split(b"\0")) - {b""}
-
-
-def preflight(root: Path, env: dict) -> dict[str, str]:
-    for key, expected in {
-        "GITHUB_ACTIONS": "true",
-        "GITHUB_REPOSITORY": REPOSITORY,
-        "GITHUB_REF": MAIN_REF,
-        "GITHUB_WORKFLOW_REF": WORKFLOW_REF,
-        "DRY_RUN": "false",
-        "PREPARE_RESULT": "success",
-        "PUBLISH_READY": "true",
-    }.items():
-        if env.get(key) != expected:
-            raise preparation.AutomationError(f"Publication preflight rejected {key}.")
-    if env.get("GITHUB_EVENT_NAME") not in {"schedule", "workflow_dispatch"}:
-        raise preparation.AutomationError("Publication preflight rejected GITHUB_EVENT_NAME.")
-    base = env.get("GITHUB_WORKFLOW_SHA", "")
-    context = preparation.handoff_context(base, env.get("GITHUB_RUN_ID", ""), env.get("GITHUB_RUN_ATTEMPT", ""))
-    if env.get("GITHUB_SHA") != base or git(root, "rev-parse", "HEAD").stdout.strip() != base.encode():
-        raise preparation.AutomationError("Publish checkout does not match the trusted workflow revision.")
-    if worktree_status(root):
-        raise preparation.AutomationError("Publish checkout is not clean.")
-    for flags in ((), ("--push",)):
-        urls = git(root, "remote", "get-url", "--all", *flags, "origin").stdout.splitlines()
-        if urls != [REMOTE_URL.encode()]:
-            raise preparation.AutomationError("Origin fetch and push must both target the expected repository.")
-    if not re.fullmatch(r"[1-9][0-9]*", env.get("ARTIFACT_ID", "")):
-        raise preparation.AutomationError("Prepare did not provide a valid artifact ID.")
-    if not preparation.SHA256.fullmatch(env.get("ARTIFACT_DIGEST", "").removeprefix("sha256:")):
-        raise preparation.AutomationError("Prepare did not provide a valid artifact SHA-256.")
-    if not env.get("GH_TOKEN"):
-        raise preparation.AutomationError("Publication requires GH_TOKEN.")
-    return context
-
-
-def commit_candidate(root: Path, report: dict, files: dict[str, bytes]) -> str:
-    base = report["base_commit"]
-    candidate = str(preparation.PACKAGE_DIR / report["candidate"])
-    manifest = str(preparation.PACKAGE_DIR / "Manifest")
-    paths = {manifest: "M", candidate: "A"}
-    expected = {f" M {manifest}".encode(), f"?? {candidate}".encode()}
-    if report["removed"]:
-        removed = str(preparation.PACKAGE_DIR / report["removed"])
-        paths[removed] = "D"
-        expected.add(f" D {removed}".encode())
-    if worktree_status(root) != expected:
-        raise preparation.AutomationError("Applied handoff has an unexpected or empty working-tree diff.")
-
-    git(root, "add", "-A", "--", *paths)
-    git(root, "diff", "--cached", "--check")
-    tree = git(root, "write-tree").stdout.decode().strip()
-
-    # Check the immutable tree that the commit must use, including modes and deletions.
-    raw = git(root, "diff-tree", "--no-commit-id", "-r", "--raw", "--no-renames",
-              "-z", base, tree).stdout.split(b"\0")
-    actual = {}
-    for header, path in zip(raw[0:-1:2], raw[1:-1:2], strict=True):
-        old_mode, new_mode, _, _, status = header.decode().removeprefix(":").split()
-        actual[path.decode()] = (old_mode, new_mode, status)
-    expected_changes = {
-        path: ("000000" if status == "A" else "100644",
-               "000000" if status == "D" else "100644", status)
-        for path, status in paths.items()
-    }
-    if actual != expected_changes:
-        raise preparation.AutomationError("Staged tree has unexpected paths, file modes or change types.")
-    for path, contents in files.items():
-        if git(root, "cat-file", "blob", f"{tree}:{path}").stdout != contents:
-            raise preparation.AutomationError(f"Staged content differs from the verified handoff: {path}.")
-
-    git(root, "-c", "user.name=github-actions[bot]",
-        "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-        "commit", "--no-gpg-sign", "-m", f"update: spotatui {report['tag']}")
-    commit, *parents = git(root, "rev-list", "--parents", "-1", "HEAD").stdout.decode().split()
-    if parents != [base] or git(root, "rev-parse", f"{commit}^{{tree}}").stdout.decode().strip() != tree:
-        raise preparation.AutomationError("Local commit parent or tree differs from the validated base or staged tree.")
-    return commit
-
-
-def remote_ref(root: Path, ref: str, env: dict) -> str | None:
-    result = git(root, "ls-remote", "--exit-code", "--refs", "origin", ref, check=False, env=env)
-    if result.returncode == 2:
+def remote_ref(root: Path, ref: str, git_env: dict[str, str] | None) -> str | None:
+    result = git(root, "ls-remote", "--refs", "origin", ref, env=git_env)
+    if not result:
         return None
-    if result.returncode != 0:
-        raise preparation.AutomationError(f"Remote lookup for {ref} failed (Git exit {result.returncode}).")
-    match = re.fullmatch(rb"([0-9a-f]{40})\t" + re.escape(ref.encode()) + rb"\n", result.stdout)
-    if match is None:
-        raise preparation.AutomationError(f"Remote lookup returned an unexpected result for {ref}.")
-    return match[1].decode()
+    match = re.fullmatch(rb"([0-9a-f]{40})\t" + re.escape(ref.encode()) + rb"\n", result)
+    if not match:
+        raise OverlayPolicyError(f"Remote returned inconclusive state for {ref}.")
+    return match[1].decode("ascii")
 
 
-def require_ref(root: Path, ref: str, expected: str, env: dict) -> None:
-    observed = remote_ref(root, ref, env)
-    if observed != expected:
-        raise preparation.AutomationError(f"Remote {ref} changed: expected {expected}, observed {observed or 'absent'}.")
+def verify_remote_base(root: Path, base: str, git_env: dict[str, str] | None) -> None:
+    if remote_ref(root, MAIN_REF, git_env) != base:
+        raise OverlayPolicyError("Remote main differs from the validated handoff base.")
 
 
-def push_new_branch(root: Path, commit: str, ref: str, env: dict) -> None:
-    result = git(
-        root, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
-        f"--force-with-lease={ref}:", "origin", f"{commit}:{ref}", check=False, env=env,
-    )
-    updates = [line.split(b"\t") for line in result.stdout.splitlines() if b"\t" in line]
-    expected = [[b"*", f"{commit}:{ref}".encode(), b"[new branch]"]]
-    if result.returncode != 0 or updates != expected:
-        detail = {b"=": "ref already at candidate SHA", b"!": "update rejected",
-                  b" ": "fast-forward reported", b"+": "forced update reported"}
-        reason = detail.get(updates[0][0], "unexpected porcelain result") if len(updates) == 1 else "no unique ref update"
-        raise preparation.AutomationError(f"Git push did not confirm creation of {ref} (exit {result.returncode}, {reason}).")
-
-
-class PullRequestRejected(preparation.AutomationError):
-    """GitHub returned a definite rejection of the POST."""
-
-
-def github_request(token: str, path: str, *, request: dict | None = None) -> object:
-    method = "GET" if request is None else "POST"
-    expected_status = 200 if request is None else 201
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "Authorization": f"Bearer {token}",
-        "User-Agent": "spotatui-overlay-release-automation",
-        "X-GitHub-Api-Version": "2022-11-28",
+def authenticated_git_environment(token: str) -> dict[str, str]:
+    credentials = base64.b64encode(f"x-access-token:{token}".encode()).decode("ascii")
+    return {
+        **os.environ,
+        "LC_ALL": "C",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: Basic {credentials}",
     }
-    body = None
-    if request is not None:
-        headers["Content-Type"] = "application/json"
-        body = json.dumps(request)
-    # A fixed HTTPS host and a single request keep credentials and POSTs off redirects.
-    connection = http.client.HTTPSConnection("api.github.com", timeout=25)
-    try:
-        connection.request(method, path, body=body, headers=headers)
-        response = connection.getresponse()
-        if response.status != expected_status:
-            message = f"GitHub {method} {path} returned HTTP {response.status}."
-            if request is not None and response.status in {400, 401, 403, 404, 405, 410, 422, 429}:
-                raise PullRequestRejected(message)
-            raise preparation.AutomationError(message)
-        return json.load(response)
-    except (OSError, http.client.HTTPException, ValueError) as error:
-        raise preparation.AutomationError(f"GitHub {method} {path} did not return a usable response ({type(error).__name__}).") from error
-    finally:
-        connection.close()
 
 
-def github_list(token: str, path: str, **filters: object) -> list[dict]:
-    page = github_request(token, f"{path}?{urlencode(filters)}")
-    if not isinstance(page, list) or any(not isinstance(item, dict) for item in page):
-        raise preparation.AutomationError(f"GitHub returned an invalid list for {path}.")
-    return page
+def positive_id(value: str) -> bool:
+    return re.fullmatch(r"[1-9][0-9]*", value) is not None
 
 
-def exact_head_pulls(token: str, branch: str) -> list[dict]:
-    owner = REPOSITORY.split("/")[0]
-    return github_list(token, PULLS, state="all", head=f"{owner}:{branch}", per_page=100)
+def publication_preflight(root: Path, env: dict, git_env: dict) -> None:
+    require(env.get("GITHUB_REPOSITORY") == REPOSITORY and env.get("GITHUB_REF") == MAIN_REF
+            and env.get("GITHUB_WORKFLOW_REF") in WORKFLOW_REFS
+            and env.get("GITHUB_EVENT_NAME") in {"schedule", "workflow_dispatch"}
+            and env.get("DRY_RUN") == "false" and env.get("PREPARE_RESULT") == "success",
+            "Untrusted publication context or unsuccessful Prepare.")
+    verify_checkout(root, env["GITHUB_SHA"])
+    verify_origin(root, REMOTE_URL, git_env)
+    verify_remote_base(root, env["GITHUB_SHA"], git_env)
+    run, attempt, current = (env[key] for key in ("GITHUB_RUN_ID", "PREPARE_ATTEMPT", "GITHUB_RUN_ATTEMPT"))
+    artifact_id, digest = env["ARTIFACT_ID"], env["ARTIFACT_DIGEST"]
+    require(all(positive_id(value) for value in (run, attempt, current, artifact_id))
+            and int(attempt) <= int(current) and DIGEST.fullmatch(digest) is not None,
+            "Invalid Prepare attempt or artifact identity.")
+    # The original successful Prepare may belong to an earlier attempt of this run.
+    result = gh_api(f"repos/{REPOSITORY}/actions/runs/{run}/attempts/{attempt}/jobs", "per_page=100")
+    require(isinstance(result, dict) and isinstance(result.get("jobs"), list)
+            and result.get("total_count") == len(result["jobs"]), "Incomplete Prepare job listing.")
+    jobs = [job for job in result["jobs"] if job.get("name") in {"Prepare", "Update / Prepare"}]
+    require(len(jobs) == 1 and jobs[0].get("conclusion") == "success"
+            and jobs[0].get("head_sha") == env["GITHUB_SHA"]
+            and str(jobs[0].get("run_id")) == run and str(jobs[0].get("run_attempt")) == attempt, "Original Prepare is not confirmed successful.")
+    artifact = gh_api(f"repos/{REPOSITORY}/actions/artifacts/{artifact_id}")
+    origin = artifact.get("workflow_run") if isinstance(artifact, dict) else None
+    require(isinstance(origin, dict) and str(origin.get("id")) == run
+            and origin.get("head_sha") == env["GITHUB_SHA"] and origin.get("head_branch") == "main"
+            and str(artifact.get("id")) == artifact_id
+            and artifact.get("name") == f"release-handoff-{run}-{attempt}"
+            and artifact.get("expired") is False and artifact.get("digest") == f"sha256:{digest}",
+            "Artifact does not belong to the successful Prepare attempt.")
 
 
-def pr_identity(pull: object) -> str | None:
-    number = pull.get("number") if isinstance(pull, dict) else None
-    if type(number) is int and number > 0:
-        return f"https://github.com/{REPOSITORY}/pull/{number}"
-    return None
+def stage_candidate(root: Path, evidence: dict, patch: bytes, bundle: Path, env: dict) -> tuple[str, str]:
+    require(isinstance(evidence, dict) and set(evidence) == {"base", "tree", "run", "attempt", "tag", "commit", "archive_mode", "metadata_sha256"},
+            "Invalid candidate evidence")
+    require((evidence["base"], evidence["run"], evidence["attempt"]) ==
+            (env["GITHUB_SHA"], env["GITHUB_RUN_ID"], env["PREPARE_ATTEMPT"]), "Candidate identity mismatch")
+    tag = evidence["tag"]
+    require(tag == env["RELEASE_TAG"] and resolve_tag(tag) == evidence["commit"], "Upstream release identity changed")
+    require(SHA.fullmatch(evidence["tree"]) is not None and DIGEST.fullmatch(evidence["metadata_sha256"]) is not None
+            and evidence["archive_mode"] in {"generation", "reuse"}, "Invalid candidate evidence")
+    verify_checkout(root, env["GITHUB_SHA"])
+    removed, fallback = accepted(root)
+    version = tag[1:]
+    require(tuple(map(int, version.split("."))) > tuple(map(int, fallback.split("-r")[0].split("."))), "Candidate is not newer")
+    base_manifest = git(root, "show", f"HEAD:{MANIFEST}")
+    git(root, "apply", "--index", "--whitespace=error", "-", input=patch)
+    tree = candidate_tree(root, version, removed)
+    require(tree == evidence["tree"] and accepted(root) == (fallback, version), "Candidate differs from Prepare")
+    validate_overlay(root)
+    require(not git(root, "diff") and not git(root, "ls-files", "--others", "--exclude-standard"), "Unexpected candidate changes")
+    package = root / MANIFEST.parent
+    candidate = package / f"spotatui-{version}.ebuild"
+    with tempfile.TemporaryDirectory() as directory:
+        before = Path(directory) / "Manifest"
+        before.write_bytes(base_manifest)
+        distribution.verify_rotation_manifest(before, root / MANIFEST, package / f"spotatui-{fallback}.ebuild", candidate)
+    baseline = package / f"spotatui-{fallback}.ebuild"
+    require(candidate.read_text() == distribution.packaging.archive_ebuild(baseline.read_text()),
+            "Candidate changes the accepted packaging contract")
+    metadata = distribution.validate_bundle(bundle, version, candidate, root / MANIFEST, evidence["metadata_sha256"])
+    require(metadata["upstream_commit"] == evidence["commit"], "Crates source differs from Prepare")
+    return tag, tree
 
 
-def check_pr_conflicts(token: str, branch: str, version: str) -> None:
-    pulls = exact_head_pulls(token, branch)
-    if pulls:
-        identity = pr_identity(pulls[0]) or "PR number unavailable"
-        raise preparation.AutomationError(f"A pull request already exists for {branch}: {identity}.")
-
-    # A maintained branch can propose the same version under a different head or revision.
-    ebuild = re.compile(rf"{re.escape(str(preparation.PACKAGE_DIR))}/spotatui-{re.escape(version)}(?:-r[0-9]+)?\.ebuild")
-    page_number = 1
-    while True:
-        pulls = github_list(token, PULLS, state="open", base="main", per_page=100, page=page_number)
-        for pull in pulls:
-            identity = pr_identity(pull)
-            if identity is None:
-                raise preparation.AutomationError("GitHub returned an open PR without a valid number.")
-            for file_page in range(1, 31):
-                files = github_list(token, f"{PULLS}/{pull['number']}/files", per_page=100, page=file_page)
-                if any(ebuild.fullmatch(str(file.get("filename", "")))
-                       and file.get("status") in {"added", "copied", "renamed"} for file in files):
-                    raise preparation.AutomationError(f"An open PR already proposes spotatui {version}: {identity}.")
-                if len(files) < 100:
-                    break
-            else:
-                raise preparation.AutomationError(f"Cannot rule out a release conflict at GitHub's 3000-file limit: {identity}.")
-        if len(pulls) < 100:
-            return
-        page_number += 1
+def pull_requests(branch: str, title: str) -> tuple[list, list]:
+    # gh paginates the real REST collection; no search-index lag or custom HTTP client.
+    def list_pulls(*fields: str) -> list:
+        pages = gh_api(f"repos/{REPOSITORY}/pulls", "per_page=100", *fields, paginate=True)
+        require(isinstance(pages, list) and all(isinstance(page, list) for page in pages), "Incomplete PR listing.")
+        return [pull for page in pages for pull in page]
+    exact = list_pulls("state=open", f"head={REPOSITORY.split('/')[0]}:{branch}")
+    conflicts = [pull for pull in list_pulls("state=open")
+                 if (pull["title"] == title or
+                     pull["head"]["ref"].startswith("automation/spotatui-")
+                     and pull["head"].get("repo") is not None
+                     and pull["head"]["repo"]["full_name"] == REPOSITORY)
+                 and (pull["head"]["ref"] != branch or pull["head"].get("repo") is None
+                      or pull["head"]["repo"]["full_name"] != REPOSITORY)]
+    require(all(pull["head"]["ref"] == branch and pull["head"]["repo"] is not None
+                and pull["head"]["repo"]["full_name"] == REPOSITORY for pull in exact), "Inconclusive exact-head PR lookup.")
+    return exact, conflicts
 
 
-def verified_pr(pull: object, request: dict, base: str, commit: str) -> str | None:
-    identity = pr_identity(pull)
-    if (identity is None or pull.get("html_url") != identity or pull.get("state") != "open"
-            or pull.get("draft") is not True or pull.get("title") != request["title"]
-            or pull.get("body") != request["body"]):
-        return None
-    for side, sha in (("head", commit), ("base", base)):
-        ref = pull.get(side)
-        if not isinstance(ref, dict) or ref.get("ref") != request[side] or ref.get("sha") != sha:
-            return None
-        repo = ref.get("repo")
-        if not isinstance(repo, dict) or repo.get("full_name") != REPOSITORY:
-            return None
-    return identity
+def matches_pr(pull: dict, commit: str, base: str) -> bool:
+    return (pull.get("state") == "open" and pull.get("draft") is True
+            and pull["head"]["sha"] == commit and pull["base"]["ref"] == "main"
+            and pull["base"]["sha"] == base and pull["base"]["repo"]["full_name"] == REPOSITORY)
 
 
-def pull_request_body(report: dict) -> str:
-    added = report["crate_added"]
-    removed = report["crate_removed"]
-    lines = [
-        f"# spotatui release [{report['tag']}]({report['release_url']})",
-        "",
-        "## Package rotation",
-        "",
-        f"- Candidate: `{report['candidate']}`",
-        f"- Fallback retained: `{report['fallback']}`",
-    ]
-    if report.get("removed"):
-        lines.append(f"- Older fallback removed: `{report['removed']}`")
-    lines.extend(["", "## Cargo dependency changes", ""])
-    lines.append(f"- Added registry crates: {len(added)}")
-    lines.append(f"- Removed registry crates: {len(removed)}")
-    if added:
-        lines.extend(["", "Added:", "", *[f"- `{item}`" for item in added]])
-    if removed:
-        lines.extend(["", "Removed:", "", *[f"- `{item}`" for item in removed]])
-    lines.extend(
-        [
-            "",
-            "## Automated checks",
-            "",
-            f"- Base `{report['base_commit']}`, candidate `{report['candidate_commit']}`, upstream `{report['upstream_commit']}`",
-            f"- Verified source SHA512: `{report['archive']['SHA512']}`",
-            f"- Cargo.lock SHA-256: `{report['cargo_lock_sha256']}`",
-            f"- [Workflow run {report['run_id']}](https://github.com/{REPOSITORY}/actions/runs/{report['run_id']}), "
-            f"attempt {report['run_attempt']}, artifact {report['artifact_id']}",
-            f"- Artifact SHA-256: `{report['artifact_digest']}`",
-            *[f"- {check}: {result}" for check, result in report["validation"].items()],
-            "- Publish handoff digest, contents and rotation: passed",
-            "- Publish staged paths, modes, tree and commit parent: passed",
-            "- Client build and runtime testing are manual acceptance checks.",
-            "",
-            "## Manual gates before accepting",
-            "",
-            "- [ ] Review upstream release notes and the full ebuild/Manifest diff.",
-            "- [ ] Check whether Cargo changes require new Gentoo system dependencies or packaging decisions.",
-            "- [ ] Run `emerge -pv media-sound/spotatui` and build the candidate with the intended USE flags.",
-            "- [ ] Test Spotify and enabled optional features at runtime.",
-            "- [ ] Manually accept the Draft PR when review is complete.",
-            "",
-            "GitHub may require approval to run pull request CI for a PR opened with `GITHUB_TOKEN`.",
-        ]
-    )
-    return "\n".join(lines)
+def publish_candidate(root: Path, tag: str, tree: str, evidence: dict, bundle: Path, git_env: dict) -> str:
+    base = evidence["base"]
+    branch, title = f"automation/spotatui-{tag}", f"[release-bump] Spotatui {tag}"
+    ref = f"refs/heads/{branch}"
+    verify_remote_base(root, base, git_env)
+    exact, conflicts = pull_requests(branch, title)
+    require(not conflicts, "Another open PR conflicts with this release.")
+    head = remote_ref(root, ref, git_env)
+    # Inspect any existing branch and PR before the first remote write (including crates).
+    if head is not None:
+        # Never overwrite an existing branch. Only reuse the exact verified tree on the exact base.
+        git(root, "fetch", "--no-tags", "--no-recurse-submodules", "origin", ref, env=git_env)
+        actual = git(root, "rev-parse", "FETCH_HEAD", "FETCH_HEAD^{tree}").decode().splitlines()
+        parents = git(root, "rev-list", "--parents", "-n", "1", "FETCH_HEAD").decode().split()
+        require(actual == [head, tree] and parents == [head, base], "Existing branch differs from verified candidate; owner review required.")
+        commit = head
+        print(f"Reusing verified {ref} at {commit}", flush=True)
+        if exact:
+            require(len(exact) == 1 and matches_pr(exact[0], commit, base), "Existing PR requires owner review.")
+    else:
+        require(not exact, "Open PR for candidate branch requires owner review.")
 
-
-def git_auth(env: dict, directory: Path) -> dict:
-    askpass = directory / "askpass"
-    askpass.write_text(
-        """#!/bin/sh
-case "$1" in
-  *Username*) printf '%s\\n' x-access-token ;;
-  *Password*) printf '%s\\n' "$GH_TOKEN" ;;
-  *) exit 1 ;;
-esac
-""",
-        encoding="utf-8",
-    )
-    askpass.chmod(0o700)
-    return {**env, "GIT_ASKPASS": str(askpass), "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
-
-
-def publish(root: Path, download: Path, env: dict, summary: Path | None) -> int:
-    outcome = "no remote write occurred"
-    try:
-        context = preflight(root, env)
-        archives = list(download.iterdir())
-        if len(archives) != 1:
-            raise preparation.AutomationError("Expected exactly one downloaded handoff archive.")
-        base = context["base_commit"]
-        with tempfile.TemporaryDirectory(prefix="spotatui-publish-") as temporary:
-            git_env = git_auth(env, Path(temporary))
-            require_ref(root, MAIN_REF, base, git_env)
-            artifact_id = env["ARTIFACT_ID"]
-            digest = env["ARTIFACT_DIGEST"]
-            report, files = preparation.apply_handoff(root, archives[0], context, artifact_id, digest)
-            commit = commit_candidate(root, report, files)
-            branch = f"automation/spotatui-{report['tag']}"
-            ref = f"refs/heads/{branch}"
-            request = {
-                "base": "main",
-                "head": branch,
-                "draft": True,
-                "title": f"[release-bump] spotatui {report['tag']}",
-                "body": pull_request_body({
-                    **report, "candidate_commit": commit, "artifact_id": artifact_id,
-                    "artifact_digest": digest.removeprefix("sha256:"),
-                }),
-            }
-            token = env["GH_TOKEN"]
-            preparation.summarize(summary, f"Verified local commit `{commit}` for `{ref}` from `{MAIN_REF}` at `{base}`.")
-
-            check_pr_conflicts(token, branch, report["version"])
-            existing = remote_ref(root, ref, git_env)
-            if existing is not None:
-                raise preparation.AutomationError(f"Automation branch {ref} already exists at {existing}.")
-            require_ref(root, MAIN_REF, base, git_env)
-
-            try:
-                push_new_branch(root, commit, ref, git_env)
-            except (preparation.AutomationError, OSError) as error:
-                outcome = "branch creation outcome unknown"
-                try:
-                    observed = remote_ref(root, ref, git_env)
-                    preparation.summarize(summary, f"Read-only lookup observed `{ref}` at `{observed or 'absent'}`.")
-                except (preparation.AutomationError, OSError) as lookup_error:
-                    preparation.summarize(summary, f"Could not determine the remote branch state. {lookup_error}")
-                raise preparation.AutomationError(f"{error} Branch ownership is unconfirmed.") from error
-
-            outcome = "branch creation confirmed"
-            preparation.summarize(summary, f"Branch creation confirmed for `{ref}` at `{commit}`.")
-            check_pr_conflicts(token, branch, report["version"])
-            require_ref(root, MAIN_REF, base, git_env)
-            require_ref(root, ref, commit, git_env)
-
-            try:
-                pull = github_request(token, PULLS, request=request)
-                identity = verified_pr(pull, request, base, commit)
-                if identity is None:
-                    reported = pr_identity(pull)
-                    detail = f" Reported PR {reported}." if reported else ""
-                    raise preparation.AutomationError(f"GitHub did not confirm the expected Draft PR identity.{detail}")
-            except (preparation.AutomationError, OSError) as error:
-                outcome = (
-                    "branch creation confirmed but Draft PR creation failed"
-                    if isinstance(error, PullRequestRejected)
-                    else "branch creation confirmed; Draft PR creation outcome unknown"
-                )
-                try:
-                    pulls = exact_head_pulls(token, branch)
-                    if not pulls:
-                        preparation.summarize(summary, f"Read-only lookup found no PR for `{ref}`.")
-                    for pull in pulls:
-                        observed = pr_identity(pull) or "PR number unavailable"
-                        if verified_pr(pull, request, base, commit):
-                            preparation.summarize(summary, f"Read-only lookup found the expected Draft PR {observed}.")
-                        else:
-                            preparation.summarize(summary, f"Read-only lookup found an exact-head PR with different identity or state: {observed}.")
-                except (preparation.AutomationError, OSError) as lookup_error:
-                    preparation.summarize(summary, f"Could not determine the PR state. {lookup_error}")
-                raise
-
-        preparation.summarize(summary, f"Draft PR creation confirmed: {identity}. Manual acceptance is required.")
-        return 0
-    except (preparation.AutomationError, OSError, UnicodeError) as error:
-        preparation.summarize(summary, f"Publication stopped ({outcome}). {error}")
-        if outcome != "no remote write occurred":
-            preparation.summarize(
-                summary, "Owner intervention is required. Compare the remote refs and exact-head PR "
-                "with the reported commit before completing or abandoning publication manually.",
-            )
-        return 1
+    verify_remote_base(root, base, git_env)
+    require(remote_ref(root, ref, git_env) == head and pull_requests(branch, title) == (exact, conflicts),
+            "Remote state changed before crates publication")
+    require(resolve_tag(tag) == evidence["commit"], "Upstream tag changed before publication")
+    version = tag[1:]
+    package = root / MANIFEST.parent
+    mode = crates.publish(crates.Client(os.environ["GH_TOKEN"]), version, base, bundle,
+                          package / f"spotatui-{version}.ebuild", root / MANIFEST,
+                          evidence["metadata_sha256"], expected_mode=evidence["archive_mode"])
+    print(f"Crates release: {mode}; public download verified", flush=True)
+    verify_remote_base(root, base, git_env)
+    require(remote_ref(root, ref, git_env) == head and pull_requests(branch, title) == (exact, conflicts),
+            "Remote state changed after crates publication")
+    if exact:
+        return exact[0]["html_url"]
+    if head is None:
+        git(root, "-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+            "commit", "-m", f"update: Spotatui {tag}")
+        commit = git(root, "rev-parse", "HEAD").decode().strip()
+        require(git(root, "rev-parse", "HEAD^{tree}", "HEAD^").decode().splitlines() == [tree, base], "Local commit differs from candidate.")
+        verify_remote_base(root, base, git_env)
+        require(not any(pull_requests(branch, title)), "PR state changed before push.")
+        output = git(root, "push", "--porcelain", f"--force-with-lease={ref}:", "origin", f"HEAD:{ref}", env=git_env)
+        require([line for line in output.splitlines() if b"\t" in line] == [f"*\tHEAD:{ref}\t[new branch]".encode()],
+                "Push did not confirm creation of a new branch.")
+        print(f"Created {ref} at {commit}", flush=True)
+    verify_remote_base(root, base, git_env)
+    require(remote_ref(root, ref, git_env) == commit, "Candidate branch changed before PR creation.")
+    require(not any(pull_requests(branch, title)), "PR state changed before creation.")
+    body = (f"Upstream: https://github.com/LargeModGames/spotatui/releases/tag/{tag}\n"
+            f"Commit: `{evidence['commit']}`; base: `{base}`\n"
+            f"Crates: https://github.com/{REPOSITORY}/releases/tag/crates-{tag}\n"
+            f"Prepare: https://github.com/{REPOSITORY}/actions/runs/{evidence['run']}/attempts/{evidence['attempt']}\n\n"
+            "Source, Cargo contract, registry archive, Manifest, pkgcheck and Portage resolver passed.\n\n"
+            "Owner: review dependency and license changes, CI, full Gentoo build and runtime playback acceptance before treating this version as runtime-validated.")
+    subprocess.run(["gh", "pr", "create", "--repo", REPOSITORY, "--head", branch, "--base", "main",
+                    "--title", title, "--body", body, "--draft"], check=True, capture_output=True, text=True, timeout=60)
+    exact, conflicts = pull_requests(branch, title)
+    require(not conflicts and len(exact) == 1 and matches_pr(exact[0], commit, base), "Draft PR could not be confirmed; inspect remote state.")
+    return exact[0]["html_url"]
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, required=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--repository-root", type=Path, default=Path.cwd())
     parser.add_argument("--download", type=Path, required=True)
-    parser.add_argument("--summary", type=Path, required=True)
     args = parser.parse_args()
-    return publish(args.root, args.download, dict(os.environ), args.summary)
+    env = dict(os.environ)
+    try:
+        auth = authenticated_git_environment(env["GH_TOKEN"])
+        publication_preflight(args.repository_root, env, auth)
+        evidence, candidate_patch, bundle = read_artifact(args.download, env["RELEASE_TAG"])
+        tag, tree = stage_candidate(args.repository_root, evidence, candidate_patch, bundle, env)
+        try:
+            url = publish_candidate(args.repository_root, tag, tree, evidence, bundle, auth)
+        except (OverlayPolicyError, distribution.packaging.AutomationError, crates.GitHubError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            # After an inconclusive write, observe rather than guess or delete anything.
+            branch = f"automation/spotatui-{tag}"
+            try:
+                print(f"Remote branch: {remote_ref(args.repository_root, 'refs/heads/' + branch, auth) or 'absent'}")
+                exact, conflicts = pull_requests(branch, f"[release-bump] Spotatui {tag}")
+                print(f"PRs: {[pull['html_url'] for pull in exact + conflicts] or 'none'}")
+            except (OverlayPolicyError, distribution.packaging.AutomationError, crates.GitHubError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+                print("Remote state unknown; inspect branch and PRs before retrying.")
+            raise
+        print(f"Draft PR confirmed: {url}")
+        with Path(env["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+            print(f"Draft PR confirmed: {url}", file=summary)
+        return 0
+    except (OverlayPolicyError, distribution.packaging.AutomationError, crates.GitHubError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        print(f"Publish failed: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
