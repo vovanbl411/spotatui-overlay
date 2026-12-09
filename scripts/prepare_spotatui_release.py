@@ -9,6 +9,7 @@ import os
 import sys
 import hashlib
 import re
+import stat
 import subprocess
 import tarfile
 import tempfile

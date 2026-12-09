@@ -109,6 +109,8 @@ def validate_identity(data: dict, commit: str, source_archive: Path, lock: Path)
     if (data['upstream_commit'] != commit or data['source_sha256'] != sha256(source_archive) or
             data['cargo_lock_sha256'] != sha256(lock)):
         raise ValueError('Upstream commit, source archive or Cargo.lock mismatch')
+
+
 def manifest_records(path: Path) -> dict[str, str]:
     records: dict[str, str] = {}
     for line in path.read_text().splitlines():

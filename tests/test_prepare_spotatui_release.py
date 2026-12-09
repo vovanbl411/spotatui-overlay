@@ -239,6 +239,18 @@ class ReleaseAutomationTests(unittest.TestCase):
                     old, new, automation.Version(1, 2, 3), automation.Version(1, 2, 4), {"tui"}
                 )
 
+    def source_tar(self, extra: tarfile.TarInfo | None = None) -> bytes:
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w", pax_headers={"comment": "a" * 40}) as archive:
+            for name in ("Cargo.toml", "Cargo.lock"):
+                data = b"test"
+                member = tarfile.TarInfo(f"spotatui-1.2.4/{name}")
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+            if extra is not None:
+                archive.addfile(extra)
+        return raw.getvalue()
+
     def test_source_archive_checks_commit_and_entire_stream(self) -> None:
         version = automation.Version.parse("1.2.4")
         archive = self.root / "source.tar.gz"

@@ -95,6 +95,7 @@ def prepare(tag: str, expected_commit: str, dry_run: bool) -> None:
         require(packaging.crates_from_ebuild(baseline_text) == packaging.lock_crates(old_source),
                 "Accepted CRATES differ from verified Cargo.lock")
     packaging.lock_crates(source)
+    print(f"Source SHA256: {distribution.sha256(source_archive)}; upstream commit: {commit}", flush=True)
     lock = source / "Cargo.lock"
     lock_hash = distribution.sha256(lock)
     cargo_hash = distribution.sha256(source / "Cargo.toml")
@@ -105,7 +106,7 @@ def prepare(tag: str, expected_commit: str, dry_run: bool) -> None:
     # Pinned native generator, pkgdev and pkgcheck; container is used only for Portage resolution.
     subprocess.run(["bash", str(workspace / "scripts/ci/independent-crates.sh"),
                     version, str(candidate), str(workspace), str(source), str(archive), str(cache), mode,
-                    fallback], check=True)
+                    fallback], env={key: value for key, value in os.environ.items() if key not in {"GH_TOKEN", "GITHUB_TOKEN"}}, check=True)
     generated = work / "generated.ebuild"
     packaging.check_crate_licenses(baseline_text, generated.read_text())
     require(distribution.sha256(lock) == lock_hash and distribution.sha256(source / "Cargo.toml") == cargo_hash,
