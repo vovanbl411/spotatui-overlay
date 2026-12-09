@@ -10,7 +10,7 @@ CI runs on PRs into main and pushes to main. Required job: Overlay policy (struc
 
 Discover and Prepare: contents:read and pull-requests:read; Publish: actions:read, contents:write, pull-requests:write only from trusted main. Checkout does not persist credentials. Base SHA, artifact ID/digest, run/attempt, exact diff and conflicting refs/PRs are checked. Published archives are accessible before the Draft PR.
 
-The owner enables protection against deletion, direct pushes and force-pushes to main, required Overlay policy and manual merge. Verify Actions permissions and actual CI execution for automated PRs; missing results are not PASS. Do not enable auto-merge. Accept the exact head after review.
+The owner enables protection against deletion, direct pushes and force-pushes to main, required Overlay policy and manual merge. Verify Actions permissions and actual CI execution for automated PRs. A workflow triggered by a PR created with GITHUB_TOKEN may require approval by a user with write access; approve if required and verify success on the exact head. Missing results are not PASS. Do not enable auto-merge. Accept the exact head after review.
 
 ## Runtime and recovery
 

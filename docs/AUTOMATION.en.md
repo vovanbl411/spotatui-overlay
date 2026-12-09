@@ -12,7 +12,7 @@ Publish: `publish_release.py` verifies handoff origin and exact diff; `crates_gi
 
 ## Distfiles
 
-New stable releases use `crates-v<VERSION>`, assets `spotatui-<VERSION>-overlay-crates.tar.xz` and matching JSON. Existing individual crates are retained for fallback. Cargo.lock, SHA and Manifest are checked; assets are never overwritten. Git dependencies require a manual decision.
+New stable releases use `crates-v<VERSION>`, assets `spotatui-<VERSION>-overlay-crates.tar.xz` and matching JSON. Existing individual crates are retained for fallback. Cargo.lock, SHA and Manifest are checked. In both modes the archive file inventory, SHA-256 and modes are compared with local `.crate` files verified against Cargo.lock before acceptance. Assets are never overwritten. Git dependencies require a manual decision.
 
 ## Retry and recovery
 

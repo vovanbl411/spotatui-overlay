@@ -12,7 +12,7 @@ Publish: `publish_release.py` проверяет происхождение hand
 
 ## Distfiles
 
-Новые stable releases используют `crates-v<VERSION>`, assets `spotatui-<VERSION>-overlay-crates.tar.xz` и одноимённый JSON. Существующие индивидуальные crates сохраняются для fallback. Проверяются Cargo.lock, SHA и Manifest; assets не перезаписываются. Git-зависимости требуют ручного решения.
+Новые stable releases используют `crates-v<VERSION>`, assets `spotatui-<VERSION>-overlay-crates.tar.xz` и одноимённый JSON. Существующие индивидуальные crates сохраняются для fallback. Проверяются Cargo.lock, SHA и Manifest. Перед принятием архива в обоих режимах проверяются точный набор файлов, их SHA-256 и права доступа по локальным `.crate`, сверенным с Cargo.lock. Assets не перезаписываются. Git-зависимости требуют ручного решения.
 
 ## Повтор и восстановление
 

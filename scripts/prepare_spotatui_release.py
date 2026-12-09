@@ -255,17 +255,17 @@ def check_source_contract(
         raise AutomationError(
             f"Ebuild enables Cargo features missing upstream: {', '.join(missing)}."
         )
-    
+
     reachable = (
         reachable_cargo_features(old_manifest, mapped_features)
         | reachable_cargo_features(new_manifest, mapped_features)
     )
-    
+
     changed = sorted(
         name for name in reachable
         if old_features.get(name) != new_features.get(name)
     )
-    
+
     if changed:
         raise AutomationError(
             "Upstream Cargo features changed; review the USE mapping manually: "
@@ -614,5 +614,3 @@ def verify_candidate_distfiles(distdir: Path, entries: dict, verified: dict) -> 
     for name, evidence in verified.items():
         if entries.get(name) != evidence or distfile_integrity(distdir / name) != evidence:
             raise AutomationError(f"Candidate distfile changed during Manifest generation: {name}.")
-
-

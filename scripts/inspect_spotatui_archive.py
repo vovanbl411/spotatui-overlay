@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -19,12 +21,49 @@ def digest(path: Path, algorithm: str) -> str:
     return h.hexdigest()
 
 
-def inspect(archive: Path, lock: Path) -> int:
+def member_identity(tar: tarfile.TarFile, member: tarfile.TarInfo) -> tuple[int, str]:
+    stream = tar.extractfile(member)
+    if stream is None:
+        raise ValueError(f'Cannot read archive member: {member.name}')
+    with stream:
+        return member.mode & 0o7777, hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def verified_contents(cache: Path, expected: dict[str, str]) -> dict[str, tuple[int, str]]:
+    """Compare the archive to registry crates independently verified against Cargo.lock."""
+    prefix = 'cargo_home/gentoo/'
+    contents = {}
+    for crate, checksum in expected.items():
+        if not re.fullmatch(r'[A-Za-z0-9_-]+-[A-Za-z0-9.+_-]+', crate) or not re.fullmatch(r'[0-9a-f]{64}', checksum):
+            raise ValueError(f'Invalid registry crate identity: {crate}')
+        path = cache / f'{crate}.crate'
+        if not stat.S_ISREG(path.lstat().st_mode) or digest(path, 'sha256') != checksum:
+            raise ValueError(f'Cached crate does not match Cargo.lock: {crate}')
+        with tarfile.open(path, 'r|gz') as tar:
+            for member in tar:
+                parts = member.name.split('/')
+                name = prefix + member.name
+                if (len(parts) < 2 or parts[0] != crate or
+                        any(part in ('', '.', '..') for part in parts) or
+                        '\\' in member.name or not member.isfile() or name in contents):
+                    raise ValueError(f'Unsafe or duplicate registry crate member: {member.name}')
+                contents[name] = member_identity(tar, member)
+        checksum_name = f'{prefix}{crate}/.cargo-checksum.json'
+        if checksum_name in contents:
+            raise ValueError(f'Unexpected checksum file in original crate: {crate}')
+        # The pinned generator adds this file, absent from the registry crate.
+        checksum_bytes = json.dumps({'package': checksum, 'files': {}}).encode()
+        contents[checksum_name] = (0o644, hashlib.sha256(checksum_bytes).hexdigest())
+    return contents
+
+
+def inspect(archive: Path, lock: Path, *, cache: Path | None = None) -> int:
     subprocess.run(['xz', '-t', str(archive)], check=True)
     with lock.open('rb') as f:
         packages = tomllib.load(f)['package']
     expected = {f"{p['name']}-{p['version']}": p['checksum'] for p in packages
                 if p.get('source', '').startswith('registry+')}
+    contents = verified_contents(cache, expected) if cache is not None else None
     found: set[str] = set()
     checks: dict[str, str] = {}
     with tarfile.open(archive, 'r|xz') as tar:
@@ -35,12 +74,25 @@ def inspect(archive: Path, lock: Path) -> int:
                     member.name in found):
                 raise ValueError(f'Unsafe or duplicate archive member: {member.name}')
             found.add(member.name)
+            if contents is not None:
+                if member.name not in contents:
+                    raise ValueError(f'Unexpected archive file: {member.name}')
+                if parts[-1] != '.cargo-checksum.json' and member_identity(tar, member) != contents[member.name]:
+                    raise ValueError(f'Archive file differs from verified crate: {member.name}')
             if parts[-1] == '.cargo-checksum.json':
                 if len(parts) != 4 or parts[2] in checks or member.size > 100_000:
                     raise ValueError(f'Invalid crate checksum record: {member.name}')
                 f = tar.extractfile(member)
                 assert f is not None
-                checks[parts[2]] = json.load(f)['package']
+                with f:
+                    data = f.read()
+                if contents is not None and (member.mode & 0o7777, hashlib.sha256(data).hexdigest()) != contents[member.name]:
+                    raise ValueError(f'Archive checksum file differs from verified crate: {member.name}')
+                checks[parts[2]] = json.loads(data)['package']
+    if contents is not None and found != contents.keys():
+        raise ValueError('Archive file inventory differs from verified crates')
+    if contents is not None:
+        print('Archive file contents and modes match Cargo.lock-verified crates: OK')
     crates = {name.split('/')[2] for name in found}
     if crates != expected.keys() or checks != expected:
         raise ValueError('Archive registry crate names or package checksums differ from Cargo.lock')
@@ -73,10 +125,13 @@ def main() -> int:
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument('--lock', type=Path)
     group.add_argument('--manifest', type=Path)
+    p.add_argument('--cache', type=Path, help='Compare files with verified registry .crate files; requires --lock')
     args = p.parse_args()
+    if args.cache is not None and args.lock is None:
+        p.error('--cache requires --lock')
     try:
         if args.lock:
-            inspect(args.archive, args.lock)
+            inspect(args.archive, args.lock, cache=args.cache)
         else:
             verify_manifest(args.archive, args.manifest)
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as e:

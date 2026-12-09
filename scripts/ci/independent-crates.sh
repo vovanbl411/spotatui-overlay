@@ -32,7 +32,7 @@ esac
     --no-config "$option" --crate-tarball-path "$archive" --distdir "$cache" \
     --license-mapping "$work/license-mapping.conf" --inplace "$work/generated.ebuild" --no-manifest .
 ) 2>&1 | tee "$work/logs/generator.log"
-python3 "$overlay/scripts/inspect_spotatui_archive.py" --archive "$archive" --lock "$source/Cargo.lock"
+python3 "$overlay/scripts/inspect_spotatui_archive.py" --archive "$archive" --lock "$source/Cargo.lock" --cache "$cache"
 (
   cd "$overlay"
   env -u GH_TOKEN -u GITHUB_TOKEN "$work/venv/bin/pmaint" sync --import-masters .
