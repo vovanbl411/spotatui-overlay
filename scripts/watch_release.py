@@ -170,14 +170,14 @@ def main() -> int:
         if args.github_output:
             with args.github_output.open("a") as out:
                 print(f"has_update={str(outcome == 'new-release').lower()}\nrelease_tag={tag}\ntarget_commit_sha={commit}", file=out)
-        summary = "\n".join((*result_lines(result), f"Discover: {outcome}; commit: {commit}"))
+        summary = "\n".join((*result_lines(result), f"Watcher result: {outcome}. Commit: {commit}"))
         print(summary)
         if args.summary:
             with args.summary.open("a") as out:
                 print(summary, file=out)
         return 0
     except (WatcherError, RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        print(f"Discover failed: {error}", file=sys.stderr)
+        print(f"Watcher error: {error}", file=sys.stderr)
         return 1
 
 

@@ -89,7 +89,7 @@ Rollback depends on available ebuilds, distfiles and compatible dependencies. It
 
 ## Checks and maintenance
 
-The overlay follows [Gentoo Overlay Standard v0.5](https://github.com/vovanbl411/gentoo-overlay-standard/blob/5a471980b05a351bf57b7b60e6ebf0b2a8aa46c8/STANDARD.md).
+The overlay follows [Gentoo Overlay Standard v0.6](https://github.com/vovanbl411/gentoo-overlay-standard/blob/6873ecfe3765c95a1d258d8f0f32f8048b2b50b2/STANDARD.md).
 Discover → Prepare → Publish creates a Draft PR without automatic merging.
 Existing 0.48.0 and 0.49.0 use individual crates; subsequent stable releases use independent crates archives. Fallback Manifest entries and ebuild remain unchanged.
 
