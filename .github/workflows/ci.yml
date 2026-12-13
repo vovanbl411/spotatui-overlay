@@ -1,25 +1,32 @@
 ---
 name: CI
+
 on:
-  pull_request:
-    branches: [main]
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+
 permissions:
   contents: read
+
 jobs:
   policy:
     name: Overlay policy
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the overlay
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/overlay_policy.py
-      - run: bash -n scripts/ci/independent-crates.sh
-      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
-      - name: Gentoo metadata checks
+      - name: Check overlay policy
+        run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/overlay_policy.py
+      - name: Check CI shell syntax
+        run: bash -n scripts/ci/independent-crates.sh
+      - name: Run Python unit tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
+      - name: Run pkgcheck
         run: |
           python3 -m venv "$RUNNER_TEMP/pkgcore"
           "$RUNNER_TEMP/pkgcore/bin/pip" install 'pkgcore==0.12.51' 'pkgdev==0.2.19' 'pkgcheck==0.10.49'

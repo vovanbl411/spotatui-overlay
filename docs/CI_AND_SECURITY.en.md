@@ -4,6 +4,8 @@
 
 ## CI
 
+F07 (Stage 07): keep the repeated unit tests in Prepare until the required CI check is verified to run and block merging on failure or a missing result for automation PRs.
+
 CI runs on PRs into main and pushes to main. Required job: Overlay policy (structure, Manifest, unit tests, shell syntax, pkgcheck). Prepare additionally validates the final candidate including Portage resolver. CI success does not establish build or playback success.
 
 ## Permissions and acceptance
