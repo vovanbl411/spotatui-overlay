@@ -133,7 +133,7 @@ emerge --ask --oneshot '=media-sound/spotatui-<версия>::spotatui-overlay'
 
 Оверлей следует [Gentoo Overlay Standard v0.6](https://github.com/vovanbl411/gentoo-overlay-standard/blob/6873ecfe3765c95a1d258d8f0f32f8048b2b50b2/STANDARD.md).
 Автоматизация Discover → Prepare → Publish создаёт Draft PR без автоматического слияния.
-Существующие ebuild 0.48.0 и 0.49.0 используют отдельные crates; начиная со следующего stable release используются собственные crates-архивы. Fallback и его Manifest остаются неизменными при ротации.
+Существующие ebuild 0.49.0 и 0.50.0 используют отдельные crates; начиная со следующего stable release используются собственные crates-архивы. Fallback и его Manifest остаются неизменными при ротации.
 
 - [Автоматизация](docs/AUTOMATION.md)
 - [CI и безопасность](docs/CI_AND_SECURITY.md)
